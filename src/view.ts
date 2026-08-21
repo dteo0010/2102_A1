@@ -1,0 +1,108 @@
+/**
+ * view.ts
+ * The only module permitted to touch the DOM. render() is a pure
+ * function of State in, side effects out — no game logic here.
+ */
+
+import type { State, DigitBank, FallingTargetView } from "./types";
+
+const Viewport = { CANVAS_WIDTH: 600, CANVAS_HEIGHT: 400 } as const;
+const Target = { WIDTH: 64, HEIGHT: 36 } as const;
+const DIGIT_COUNT = 8;
+
+const createSvgElement = (
+    namespace: string | null,
+    name: string,
+    props: Record<string, string> = {},
+): SVGElement => {
+    const elem = document.createElementNS(namespace, name) as SVGElement;
+    Object.entries(props).forEach(([k, v]) => elem.setAttribute(k, v));
+    return elem;
+};
+
+const bringToForeground = (elem: SVGElement): void => {
+    elem.parentNode?.appendChild(elem);
+};
+
+const show = (elem: SVGElement): void => {
+    elem.setAttribute("visibility", "visible");
+    bringToForeground(elem);
+};
+
+const hide = (elem: SVGElement): void => {
+    elem.setAttribute("visibility", "hidden");
+};
+
+const renderTarget = (svg: SVGSVGElement, t: FallingTargetView): void => {
+    const rect = createSvgElement(svg.namespaceURI, "rect", {
+        "data-fb-target-id": t.id,
+        x: `${Viewport.CANVAS_WIDTH / 2 - Target.WIDTH / 2}`,
+        y: `${t.y}`,
+        width: `${Target.WIDTH}`,
+        height: `${Target.HEIGHT}`,
+        rx: "6",
+        fill: "white",
+        stroke: "black",
+        "stroke-width": "2",
+    });
+    const text = createSvgElement(svg.namespaceURI, "text", {
+        "data-fb-target-id": t.id,
+        x: `${Viewport.CANVAS_WIDTH / 2}`,
+        y: `${t.y + Target.HEIGHT / 2 + 8}`,
+        "text-anchor": "middle",
+        "font-family": "monospace",
+        fill: "black",
+    });
+    text.textContent = t.value.toString(16).toUpperCase().padStart(2, "0");
+    svg.appendChild(rect);
+    svg.appendChild(text);
+};
+
+const renderDigitBank = (svg: SVGSVGElement, bank: DigitBank): void => {
+    const digitWidth = Viewport.CANVAS_WIDTH / DIGIT_COUNT;
+    bank.bits.forEach((bit, i) => {
+        const rect = createSvgElement(svg.namespaceURI, "rect", {
+            "data-fb-digit-index": `${i}`,
+            x: `${i * digitWidth + 4}`,
+            y: `${Viewport.CANVAS_HEIGHT - 50}`,
+            width: `${digitWidth - 8}`,
+            height: "40",
+            fill: bit === 1 ? "#A5D6A7" : "#EF9A9A",
+            stroke: "black",
+            "stroke-width": "2",
+        });
+        const text = createSvgElement(svg.namespaceURI, "text", {
+            "data-fb-digit-index": `${i}`,
+            x: `${i * digitWidth + digitWidth / 2}`,
+            y: `${Viewport.CANVAS_HEIGHT - 22}`,
+            "text-anchor": "middle",
+            "font-family": "monospace",
+            fill: "black",
+        });
+        text.textContent = `${bit}`;
+        svg.appendChild(rect);
+        svg.appendChild(text);
+    });
+};
+
+export const render = (): ((s: State) => void) => {
+    const svg = document.querySelector("#svgCanvas") as SVGSVGElement;
+    const gameOverGroup = document.querySelector("#gameOver") as SVGElement;
+    const scoreText = document.querySelector("#scoreText") as HTMLElement;
+
+    svg.setAttribute(
+        "viewBox",
+        `0 0 ${Viewport.CANVAS_WIDTH} ${Viewport.CANVAS_HEIGHT}`,
+    );
+
+    return (s: State): void => {
+        svg.querySelectorAll("[data-fb-target-id]").forEach(el => el.remove());
+        s.allCurrentTargetsInPlay.forEach(t => renderTarget(svg, t));
+
+        svg.querySelectorAll("[data-fb-digit-index]").forEach(el => el.remove());
+        renderDigitBank(svg, s.digitBank);
+
+        scoreText.textContent = `${s.score}`;
+        s.gameEnd ? show(gameOverGroup) : hide(gameOverGroup);
+    };
+};
