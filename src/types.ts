@@ -24,6 +24,7 @@ export type DigitBank = Readonly<{
 export type FallingTargetView = Readonly<{
     id: string;
     value: number;
+    x: number;
     y: number;
     spawnTime: number;
 }>;
