@@ -1,5 +1,5 @@
-import { assert, describe, expect, it } from "vitest";
-import { state$ } from "../src/main";
+import { assert, describe, it } from "vitest";
+import { state$ } from "../src/observable";
 
 describe("state$", () => {
     it("is defined", () => {
