@@ -36,7 +36,7 @@ const hide = (elem: SVGElement): void => {
 const renderTarget = (svg: SVGSVGElement, t: FallingTargetView): void => {
     const rect = createSvgElement(svg.namespaceURI, "rect", {
         "data-fb-target-id": t.id,
-        x: `${Viewport.CANVAS_WIDTH / 2 - Target.WIDTH / 2}`,
+        x: `${t.x}`,
         y: `${t.y}`,
         width: `${Target.WIDTH}`,
         height: `${Target.HEIGHT}`,
@@ -47,7 +47,7 @@ const renderTarget = (svg: SVGSVGElement, t: FallingTargetView): void => {
     });
     const text = createSvgElement(svg.namespaceURI, "text", {
         "data-fb-target-id": t.id,
-        x: `${Viewport.CANVAS_WIDTH / 2}`,
+        x: `${t.x + Target.WIDTH / 2}`,
         y: `${t.y + Target.HEIGHT / 2 + 8}`,
         "text-anchor": "middle",
         "font-family": "monospace",
