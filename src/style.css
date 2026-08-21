@@ -99,3 +99,7 @@ svg rect {
     font-weight: bolder;
     text-align: center;
 }
+
+[data-fb-digit-index] {
+    cursor: pointer;
+}

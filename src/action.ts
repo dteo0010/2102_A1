@@ -7,10 +7,11 @@
  */
 
 import type { State, Bit, FallingTargetView, Action } from "./types";
+import { initialDigitBank } from "./types";
 import { matchesTarget, pipe } from "./util";
 
 const FALL_SPEED = 4;
-const CHECK_LINE_Y = 340;
+const CHECK_LINE_Y = 310;
 
 const flipBit = (b: Bit): Bit => (1 - b) as Bit;
 
@@ -50,17 +51,33 @@ const loseHealth = (s: State): State => {
 };
 
 /**
+ * On a successful match: removes the matched target, increments
+ * score, and resets digitBank back to all-zero bits so the player
+ * starts the next target with a clean slate rather than having to
+ * manually flip bits back down themselves.
+ */
+const scoreMatch = (s: State): State => ({
+    ...s,
+    score: s.score + 1,
+    digitBank: initialDigitBank,
+});
+
+/**
  * Resolves the lowest (front-most) target against the check line
  * if it has arrived. Only the lowest target is ever compared —
  * targets behind it are ignored, per spec.
  */
 const resolveLowestTarget = (s: State): State => {
     const [lowest, ...rest] = s.allCurrentTargetsInPlay;
-    if (lowest === undefined || !isPastCheckLine(lowest)) return s;
-
-    return matchesTarget(s.digitBank, lowest)
-        ? { ...s, score: s.score + 1, allCurrentTargetsInPlay: rest }
-        : { ...s, gameEnd: true };
+    if (lowest === undefined) return s;
+ 
+    if (matchesTarget(s.digitBank, lowest)) {
+        return scoreMatch({ ...s, allCurrentTargetsInPlay: rest });
+    }
+ 
+    return isPastCheckLine(lowest)
+        ? loseHealth({ ...s, allCurrentTargetsInPlay: rest })
+        : s;
 };
 
 /** Advances the game by one tick: moves targets, resolves the lowest */
@@ -87,14 +104,13 @@ export const flipDigit = (index: number): Action =>
     );
 
 /** Adds a new falling target with the given hex value */
-/** Adds a new falling target with the given hex value */
-export const spawn = (value: number, id: string): Action =>
+export const spawn = (value: number, x: number, id: string): Action =>
     unlessGameEnded(
         (s: State): State => ({
             ...s,
             allCurrentTargetsInPlay: [
                 ...s.allCurrentTargetsInPlay,
-                { id, value, y: 0, spawnTime: s.elapsedTicks },
+                { id, value, x, y: 0, spawnTime: s.elapsedTicks },
             ],
         }),
     );

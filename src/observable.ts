@@ -5,8 +5,8 @@
  * file only composes streams — no game logic buried in operators.
  */
 
-import { Observable, fromEvent, interval, defer, timer, merge } from "rxjs";
-import { map, filter, scan, take, repeat  } from "rxjs/operators";
+import { Observable, fromEvent, defer, timer, merge } from "rxjs";
+import { map, filter, scan, repeat } from "rxjs/operators";
 import type { Action, State } from "./types";
 import { initialState } from "./types";
 import { tick, flipDigit, spawn, reduceState } from "./action";
@@ -14,15 +14,17 @@ import { tick, flipDigit, spawn, reduceState } from "./action";
 const Constants = { TICK_RATE_MS: 500 } as const;
 const SPAWN_DELAY_MIN_MS = 1000;
 const SPAWN_DELAY_MAX_MS = 3000;
-
-// hardcoded sequence — minimum-requirements version only
-const hardcodedValues: ReadonlyArray<number> = [0x4b, 0xa3, 0x1f, 0x7c];
-
+const Viewport = { CANVAS_WIDTH: 600, CANVAS_HEIGHT: 400 } as const
+const Target = { WIDTH: 64, HEIGHT: 36 } as const;
 
 const randomSpawnDelayMs = (): number =>
     SPAWN_DELAY_MIN_MS + Math.random() * (SPAWN_DELAY_MAX_MS - SPAWN_DELAY_MIN_MS);
 
 const randomHexValue = (): number => Math.floor(Math.random() * 256);
+
+const randomXValue = (): number =>
+    Math.random() * (Viewport.CANVAS_WIDTH - Target.WIDTH);
+ 
 
 const keyToDigitIndex = (code: string): number | null => {
     const keyMap: Readonly<Record<string, number>> = {
@@ -57,7 +59,7 @@ const toFlipDigitAction$ = (
     index$.pipe(
         filter((i: number | null): i is number => i !== null),
         map((i: number): Action => flipDigit(i)),
-    );
+);
 
 const keyDigitIndex$: Observable<number | null> = fromEvent<KeyboardEvent>(
     document,
@@ -73,17 +75,22 @@ const keyFlip$: Observable<Action> = toFlipDigitAction$(keyDigitIndex$);
 const clickFlip$: Observable<Action> = toFlipDigitAction$(clickDigitIndex$)
   
 
-const tick$: Observable<Action> = interval(Constants.TICK_RATE_MS).pipe(
+const tick$: Observable<Action> = timer(0, Constants.TICK_RATE_MS).pipe(
     map((elapsedTicks: number): Action => tick(elapsedTicks)),
 );
 
-const spawn$: Observable<Action> = defer(() => timer(randomSpawnDelayMs())).pipe(
+const spawn$: Observable<Action> = defer(() =>
+    timer(randomSpawnDelayMs()),
+).pipe(
     repeat(),
     scan((count: number): number => count + 1, 0),
-    map((count: number): Action => spawn(randomHexValue(), `target-${count}`)),
+    map(
+        (count: number): Action =>
+            spawn(randomHexValue(), randomXValue(), `target-${count}`),
+    ),
 );
 
-const action$: Observable<Action> = merge(tick$, keyFlip$, spawn$);
+const action$: Observable<Action> = merge(tick$, keyFlip$, clickFlip$, spawn$);
 
 /** The single source of truth: State over time */
 export const state$ = (): Observable<State> =>
