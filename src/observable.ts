@@ -1,0 +1,90 @@
+/**
+ * observable.ts
+ * Input/timing streams get mapped into Actions, merged into one
+ * action$ stream, and folded into a State stream via scan(). This
+ * file only composes streams — no game logic buried in operators.
+ */
+
+import { Observable, fromEvent, interval, defer, timer, merge } from "rxjs";
+import { map, filter, scan, take, repeat  } from "rxjs/operators";
+import type { Action, State } from "./types";
+import { initialState } from "./types";
+import { tick, flipDigit, spawn, reduceState } from "./action";
+
+const Constants = { TICK_RATE_MS: 500 } as const;
+const SPAWN_DELAY_MIN_MS = 1000;
+const SPAWN_DELAY_MAX_MS = 3000;
+
+// hardcoded sequence — minimum-requirements version only
+const hardcodedValues: ReadonlyArray<number> = [0x4b, 0xa3, 0x1f, 0x7c];
+
+
+const randomSpawnDelayMs = (): number =>
+    SPAWN_DELAY_MIN_MS + Math.random() * (SPAWN_DELAY_MAX_MS - SPAWN_DELAY_MIN_MS);
+
+const randomHexValue = (): number => Math.floor(Math.random() * 256);
+
+const keyToDigitIndex = (code: string): number | null => {
+    const keyMap: Readonly<Record<string, number>> = {
+        Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3,
+        Digit5: 4, Digit6: 5, Digit7: 6, Digit8: 7,
+    };
+    return code in keyMap ? keyMap[code] : null;
+};
+
+/**
+ * Reads a digit index off a clicked element via event delegation.
+ * Uses closest() rather than a direct attribute read, so a click
+ * landing on a child node (e.g. the text label inside a digit rect)
+ * still resolves to the right index.
+ */
+const digitIndexFromEventTarget = (target: EventTarget | null): number | null => {
+    if (!(target instanceof Element)) return null;
+    const el = target.closest("[data-fb-digit-index]");
+    const raw = el?.getAttribute("data-fb-digit-index") ?? null;
+    return raw === null ? null : Number(raw);
+};
+
+/**
+ * Reusable HOF: turns any Observable of "maybe a digit index" into
+ * an Observable of flipDigit Actions, filtering out non-matches.
+ * Both keyboard and mouse input reduce to this one shared pipeline
+ * instead of duplicating the filter/map logic per input source.
+ */
+const toFlipDigitAction$ = (
+    index$: Observable<number | null>,
+): Observable<Action> =>
+    index$.pipe(
+        filter((i: number | null): i is number => i !== null),
+        map((i: number): Action => flipDigit(i)),
+    );
+
+const keyDigitIndex$: Observable<number | null> = fromEvent<KeyboardEvent>(
+    document,
+    "keydown",
+).pipe(map((e: KeyboardEvent): number | null => keyToDigitIndex(e.code)));
+
+const clickDigitIndex$: Observable<number | null> = fromEvent<MouseEvent>(
+    document,
+    "click",
+).pipe(map((e: MouseEvent): number | null => digitIndexFromEventTarget(e.target)));
+
+const keyFlip$: Observable<Action> = toFlipDigitAction$(keyDigitIndex$);
+const clickFlip$: Observable<Action> = toFlipDigitAction$(clickDigitIndex$)
+  
+
+const tick$: Observable<Action> = interval(Constants.TICK_RATE_MS).pipe(
+    map((elapsedTicks: number): Action => tick(elapsedTicks)),
+);
+
+const spawn$: Observable<Action> = defer(() => timer(randomSpawnDelayMs())).pipe(
+    repeat(),
+    scan((count: number): number => count + 1, 0),
+    map((count: number): Action => spawn(randomHexValue(), `target-${count}`)),
+);
+
+const action$: Observable<Action> = merge(tick$, keyFlip$, spawn$);
+
+/** The single source of truth: State over time */
+export const state$ = (): Observable<State> =>
+    action$.pipe(scan(reduceState, initialState));
