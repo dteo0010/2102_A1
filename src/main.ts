@@ -43,15 +43,6 @@ const Constants = {
     TICK_RATE_MS: 500, // Might need to change this!
 } as const;
 
-// State processing
-type State = Readonly<{
-    gameEnd: boolean;
-}>;
-
-const initialState: State = {
-    gameEnd: false,
-};
-
 /**
  * Updates the state by proceeding with one time step.
  *
