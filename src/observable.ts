@@ -9,27 +9,33 @@ import { Observable, fromEvent, defer, timer, merge } from "rxjs";
 import { map, filter, scan, repeat } from "rxjs/operators";
 import type { Action, State } from "./types";
 import { initialState } from "./types";
-import { tick, flipDigit, spawn, reduceState } from "./action";
+import { tick, flipDigit, spawn, reduceState, restart } from "./action";
 
 const Constants = { TICK_RATE_MS: 500 } as const;
 const SPAWN_DELAY_MIN_MS = 1000;
 const SPAWN_DELAY_MAX_MS = 3000;
-const Viewport = { CANVAS_WIDTH: 600, CANVAS_HEIGHT: 400 } as const
+const Viewport = { CANVAS_WIDTH: 600, CANVAS_HEIGHT: 400 } as const;
 const Target = { WIDTH: 64, HEIGHT: 36 } as const;
 
 const randomSpawnDelayMs = (): number =>
-    SPAWN_DELAY_MIN_MS + Math.random() * (SPAWN_DELAY_MAX_MS - SPAWN_DELAY_MIN_MS);
+    SPAWN_DELAY_MIN_MS +
+    Math.random() * (SPAWN_DELAY_MAX_MS - SPAWN_DELAY_MIN_MS);
 
 const randomHexValue = (): number => Math.floor(Math.random() * 256);
 
 const randomXValue = (): number =>
     Math.random() * (Viewport.CANVAS_WIDTH - Target.WIDTH);
- 
 
 const keyToDigitIndex = (code: string): number | null => {
     const keyMap: Readonly<Record<string, number>> = {
-        Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3,
-        Digit5: 4, Digit6: 5, Digit7: 6, Digit8: 7,
+        Digit1: 0,
+        Digit2: 1,
+        Digit3: 2,
+        Digit4: 3,
+        Digit5: 4,
+        Digit6: 5,
+        Digit7: 6,
+        Digit8: 7,
     };
     return code in keyMap ? keyMap[code] : null;
 };
@@ -40,7 +46,9 @@ const keyToDigitIndex = (code: string): number | null => {
  * landing on a child node (e.g. the text label inside a digit rect)
  * still resolves to the right index.
  */
-const digitIndexFromEventTarget = (target: EventTarget | null): number | null => {
+const digitIndexFromEventTarget = (
+    target: EventTarget | null,
+): number | null => {
     if (!(target instanceof Element)) return null;
     const el = target.closest("[data-fb-digit-index]");
     const raw = el?.getAttribute("data-fb-digit-index") ?? null;
@@ -59,7 +67,7 @@ const toFlipDigitAction$ = (
     index$.pipe(
         filter((i: number | null): i is number => i !== null),
         map((i: number): Action => flipDigit(i)),
-);
+    );
 
 const keyDigitIndex$: Observable<number | null> = fromEvent<KeyboardEvent>(
     document,
@@ -69,11 +77,34 @@ const keyDigitIndex$: Observable<number | null> = fromEvent<KeyboardEvent>(
 const clickDigitIndex$: Observable<number | null> = fromEvent<MouseEvent>(
     document,
     "click",
-).pipe(map((e: MouseEvent): number | null => digitIndexFromEventTarget(e.target)));
+).pipe(
+    map((e: MouseEvent): number | null => digitIndexFromEventTarget(e.target)),
+);
 
 const keyFlip$: Observable<Action> = toFlipDigitAction$(keyDigitIndex$);
-const clickFlip$: Observable<Action> = toFlipDigitAction$(clickDigitIndex$)
-  
+const clickFlip$: Observable<Action> = toFlipDigitAction$(clickDigitIndex$);
+
+const restartKey$: Observable<Action> = fromEvent<KeyboardEvent>(
+    document,
+    "keydown",
+).pipe(
+    filter((e: KeyboardEvent): boolean => e.code === "KeyR"),
+    map((): Action => restart),
+);
+
+const restartClick$: Observable<Action> = fromEvent<MouseEvent>(
+    document,
+    "click",
+).pipe(
+    filter(
+        (e: MouseEvent): boolean =>
+            e.target instanceof Element &&
+            e.target.closest("#gameOver") !== null,
+    ),
+    map((): Action => restart),
+);
+
+const restart$: Observable<Action> = merge(restartKey$, restartClick$);
 
 const tick$: Observable<Action> = timer(0, Constants.TICK_RATE_MS).pipe(
     map((elapsedTicks: number): Action => tick(elapsedTicks)),
@@ -90,7 +121,13 @@ const spawn$: Observable<Action> = defer(() =>
     ),
 );
 
-const action$: Observable<Action> = merge(tick$, keyFlip$, clickFlip$, spawn$);
+const action$: Observable<Action> = merge(
+    tick$,
+    keyFlip$,
+    clickFlip$,
+    spawn$,
+    restartKey$,
+);
 
 /** The single source of truth: State over time */
 export const state$ = (): Observable<State> =>

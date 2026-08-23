@@ -89,6 +89,7 @@ export const render = (): ((s: State) => void) => {
     const svg = document.querySelector("#svgCanvas") as SVGSVGElement;
     const gameOverGroup = document.querySelector("#gameOver") as SVGElement;
     const scoreText = document.querySelector("#scoreText") as HTMLElement;
+    const healthText = document.querySelector("#healthText") as HTMLElement;
 
     svg.setAttribute(
         "viewBox",
@@ -99,10 +100,13 @@ export const render = (): ((s: State) => void) => {
         svg.querySelectorAll("[data-fb-target-id]").forEach(el => el.remove());
         s.allCurrentTargetsInPlay.forEach(t => renderTarget(svg, t));
 
-        svg.querySelectorAll("[data-fb-digit-index]").forEach(el => el.remove());
+        svg.querySelectorAll("[data-fb-digit-index]").forEach(el =>
+            el.remove(),
+        );
         renderDigitBank(svg, s.digitBank);
 
         scoreText.textContent = `${s.score}`;
+        healthText.textContent = `${s.healthReserve}`;
         s.gameEnd ? show(gameOverGroup) : hide(gameOverGroup);
     };
 };
