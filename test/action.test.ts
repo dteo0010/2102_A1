@@ -1,0 +1,476 @@
+/**
+ * action.test.ts
+ * Tests the pure game logic in isolation from RxJS and the DOM.
+ * Since every function in action.ts is a pure State -> State (or
+ * smaller) transform, each can be tested directly by constructing
+ * an input State, applying the function, and asserting on the
+ * output — no mocking, no async, no rendering required.
+ */
+
+import { describe, expect, it } from "vitest";
+import type { State, DigitBank, FallingTargetView } from "../src/types";
+import { initialState, initialDigitBank } from "../src/types";
+import {
+    tick,
+    flipDigit,
+    spawn,
+    restart,
+    reduceState,
+    fallSpeedAt,
+    flipBit,
+    moveTarget,
+    isPastCheckLine,
+    unlessGameEnded,
+    loseHealth,
+    scoreMatch,
+    resolveLowestTarget,
+} from "../src/action";
+import { digitBankToHex, matchesTarget } from "../src/util";
+
+/** Builds a DigitBank from a hex byte (0x00–0xFF), for readable test setup */
+const digitBankFromHex = (hex: number): DigitBank => ({
+    bits: Array.from({ length: 8 }, (_, i) =>
+        ((hex >> (7 - i)) & 1) as 0 | 1,
+    ),
+});
+
+/** Builds a target with sensible defaults, overridable per test */
+const makeTarget = (
+    overrides: Partial<FallingTargetView> = {},
+): FallingTargetView => ({
+    id: "t1",
+    value: 0x4b,
+    x: 100,
+    y: 0,
+    spawnTime: 0,
+    ...overrides,
+});
+
+/** Builds a State with sensible defaults, overridable per test */
+const makeState = (overrides: Partial<State> = {}): State => ({
+    ...initialState,
+    ...overrides,
+});
+
+describe("digitBankToHex / matchesTarget (base-16 conversion)", () => {
+    it("converts an all-zero DigitBank to '00'", () => {
+        expect(digitBankToHex(initialDigitBank)).toBe("00");
+    });
+
+    it("converts an all-one DigitBank to 'FF'", () => {
+        const allOnes: DigitBank = { bits: Array(8).fill(1) };
+        expect(digitBankToHex(allOnes)).toBe("FF");
+    });
+
+    it("converts a mixed bit pattern to the correct hex string", () => {
+        // 0100 1011 = 0x4B
+        const bank: DigitBank = { bits: [0, 1, 0, 0, 1, 0, 1, 1] };
+        expect(digitBankToHex(bank)).toBe("4B");
+    });
+
+    it("round-trips every value 0x00–0xFF through digitBankFromHex/digitBankToHex", () => {
+        for (let hex = 0; hex <= 0xff; hex++) {
+            const bank = digitBankFromHex(hex);
+            const expected = hex.toString(16).toUpperCase().padStart(2, "0");
+            expect(digitBankToHex(bank)).toBe(expected);
+        }
+    });
+
+    it("matchesTarget is true only when the hex values are equal", () => {
+        const target = makeTarget({ value: 0xa3 });
+        expect(matchesTarget(digitBankFromHex(0xa3), target)).toBe(true);
+        expect(matchesTarget(digitBankFromHex(0xa2), target)).toBe(false);
+        expect(matchesTarget(initialDigitBank, target)).toBe(false);
+    });
+});
+
+describe("flipBit", () => {
+    it("flips 0 to 1 and 1 to 0", () => {
+        expect(flipBit(0)).toBe(1);
+        expect(flipBit(1)).toBe(0);
+    });
+});
+
+describe("flipDigit action", () => {
+    it("flips only the targeted bit, leaving all others unchanged", () => {
+        const result = flipDigit(3)(initialState);
+        expect(result.digitBank.bits).toEqual([0, 0, 0, 1, 0, 0, 0, 0]);
+    });
+
+    it("flipping the same bit twice returns it to its original value", () => {
+        const once = flipDigit(5)(initialState);
+        const twice = flipDigit(5)(once);
+        expect(twice.digitBank).toEqual(initialState.digitBank);
+    });
+
+    it("does nothing once the game has ended", () => {
+        const ended = makeState({ gameEnd: true });
+        const result = flipDigit(0)(ended);
+        expect(result).toBe(ended); // unchanged reference: true no-op
+    });
+
+    it("does not mutate other State fields", () => {
+        const before = makeState({ score: 7, healthReserve: 2 });
+        const after = flipDigit(0)(before);
+        expect(after.score).toBe(7);
+        expect(after.healthReserve).toBe(2);
+    });
+});
+
+describe("spawn action", () => {
+    it("appends a new target with the given value, x, and id", () => {
+        const result = spawn(0x1f, 250, "target-1")(initialState);
+        expect(result.allCurrentTargetsInPlay).toHaveLength(1);
+        expect(result.allCurrentTargetsInPlay[0]).toMatchObject({
+            id: "target-1",
+            value: 0x1f,
+            x: 250,
+            y: 0,
+        });
+    });
+
+    it("stamps spawnTime from the state's current elapsedTicks", () => {
+        const s = makeState({ elapsedTicks: 42 });
+        const result = spawn(0x00, 0, "t")(s);
+        expect(result.allCurrentTargetsInPlay[0].spawnTime).toBe(42);
+    });
+
+    it("appends to the end, preserving existing targets and their order", () => {
+        const existing = makeTarget({ id: "existing" });
+        const s = makeState({ allCurrentTargetsInPlay: [existing] });
+        const result = spawn(0x00, 0, "new")(s);
+        expect(result.allCurrentTargetsInPlay.map(t => t.id)).toEqual([
+            "existing",
+            "new",
+        ]);
+    });
+
+    it("does nothing once the game has ended", () => {
+        const ended = makeState({ gameEnd: true });
+        const result = spawn(0x00, 0, "t")(ended);
+        expect(result).toBe(ended);
+    });
+});
+
+describe("unlessGameEnded", () => {
+    const addOne = (s: State): State => ({ ...s, score: s.score + 1 });
+
+    it("applies the transform when the game has not ended", () => {
+        const result = unlessGameEnded(addOne)(makeState({ score: 0 }));
+        expect(result.score).toBe(1);
+    });
+
+    it("is a no-op once the game has ended", () => {
+        const ended = makeState({ gameEnd: true, score: 0 });
+        const result = unlessGameEnded(addOne)(ended);
+        expect(result).toBe(ended);
+    });
+});
+
+describe("moveTarget / isPastCheckLine (falling motion)", () => {
+    it("moves a target down by exactly the given speed", () => {
+        const t = makeTarget({ y: 100 });
+        expect(moveTarget(4)(t).y).toBe(104);
+    });
+
+    it("leaves every other field unchanged", () => {
+        const t = makeTarget({ y: 100, value: 0x99, x: 42 });
+        const moved = moveTarget(4)(t);
+        expect(moved.value).toBe(0x99);
+        expect(moved.x).toBe(42);
+        expect(moved.id).toBe(t.id);
+    });
+
+    it("isPastCheckLine is false below the line and true at/beyond it", () => {
+        expect(isPastCheckLine(makeTarget({ y: 0 }))).toBe(false);
+        expect(isPastCheckLine(makeTarget({ y: 309 }))).toBe(false);
+        expect(isPastCheckLine(makeTarget({ y: 310 }))).toBe(true);
+        expect(isPastCheckLine(makeTarget({ y: 500 }))).toBe(true);
+    });
+});
+
+describe("fallSpeedAt (difficulty ramp)", () => {
+    it("starts at the base speed when elapsedTicks is 0", () => {
+        expect(fallSpeedAt(0)).toBe(4);
+    });
+
+    it("increases as elapsedTicks grows", () => {
+        expect(fallSpeedAt(100)).toBeGreaterThan(fallSpeedAt(0));
+        expect(fallSpeedAt(200)).toBeGreaterThan(fallSpeedAt(100));
+    });
+
+    it("never exceeds the maximum fall speed, however large elapsedTicks gets", () => {
+        expect(fallSpeedAt(10_000)).toBe(14);
+        expect(fallSpeedAt(1_000_000)).toBe(14);
+    });
+});
+
+describe("loseHealth", () => {
+    it("decrements healthReserve by exactly one", () => {
+        const s = makeState({ healthReserve: 3 });
+        expect(loseHealth(s).healthReserve).toBe(2);
+    });
+
+    it("does not end the game while healthReserve remains above zero", () => {
+        const s = makeState({ healthReserve: 3 });
+        expect(loseHealth(s).gameEnd).toBe(false);
+    });
+
+    it("ends the game exactly when healthReserve reaches zero", () => {
+        const s = makeState({ healthReserve: 1 });
+        const result = loseHealth(s);
+        expect(result.healthReserve).toBe(0);
+        expect(result.gameEnd).toBe(true);
+    });
+});
+
+describe("scoreMatch", () => {
+    it("increments score by exactly one", () => {
+        const s = makeState({ score: 5 });
+        expect(scoreMatch(s).score).toBe(6);
+    });
+
+    it("resets digitBank to all zero bits", () => {
+        const flipped = flipDigit(2)(flipDigit(6)(initialState));
+        const result = scoreMatch(flipped);
+        expect(result.digitBank).toEqual(initialDigitBank);
+    });
+});
+
+describe("resolveLowestTarget", () => {
+    it("does nothing when there are no targets in play", () => {
+        expect(resolveLowestTarget(initialState)).toBe(initialState);
+    });
+
+    it("removes, scores, and resets digitBank on a match — even before the check line", () => {
+        const target = makeTarget({ id: "match-me", value: 0x4b, y: 5 });
+        const s = makeState({
+            digitBank: digitBankFromHex(0x4b),
+            allCurrentTargetsInPlay: [target],
+            score: 0,
+        });
+        const result = resolveLowestTarget(s);
+        expect(result.allCurrentTargetsInPlay).toHaveLength(0);
+        expect(result.score).toBe(1);
+        expect(result.digitBank).toEqual(initialDigitBank);
+    });
+
+    it("only ever compares the lowest (first) target, ignoring the rest", () => {
+        const lowest = makeTarget({ id: "lowest", value: 0x11, y: 5 });
+        const behind = makeTarget({ id: "behind", value: 0x22, y: 5 });
+        const s = makeState({
+            digitBank: digitBankFromHex(0x22), // matches "behind", not "lowest"
+            allCurrentTargetsInPlay: [lowest, behind],
+        });
+        const result = resolveLowestTarget(s);
+        // No match against the lowest target, and it hasn't crossed the
+        // check line yet, so nothing should have been resolved at all.
+        expect(result).toBe(s);
+    });
+
+    it("leaves an unmatched target alone if it hasn't reached the check line", () => {
+        const target = makeTarget({ value: 0x4b, y: 5 });
+        const s = makeState({
+            digitBank: initialDigitBank, // does not match 0x4b
+            allCurrentTargetsInPlay: [target],
+        });
+        expect(resolveLowestTarget(s)).toBe(s);
+    });
+
+    it("removes the target and decrements health on a miss at the check line", () => {
+        const target = makeTarget({ value: 0x4b, y: 320 }); // past CHECK_LINE_Y
+        const s = makeState({
+            digitBank: initialDigitBank, // wrong answer
+            allCurrentTargetsInPlay: [target],
+            healthReserve: 3,
+        });
+        const result = resolveLowestTarget(s);
+        expect(result.allCurrentTargetsInPlay).toHaveLength(0);
+        expect(result.healthReserve).toBe(2);
+        expect(result.gameEnd).toBe(false);
+    });
+
+    it("ends the game when a miss at the check line brings healthReserve to zero", () => {
+        const target = makeTarget({ value: 0x4b, y: 320 });
+        const s = makeState({
+            digitBank: initialDigitBank,
+            allCurrentTargetsInPlay: [target],
+            healthReserve: 1,
+        });
+        const result = resolveLowestTarget(s);
+        expect(result.healthReserve).toBe(0);
+        expect(result.gameEnd).toBe(true);
+    });
+});
+
+describe("tick action (integration of movement + resolution)", () => {
+    it("advances elapsedTicks to the given value", () => {
+        const result = tick(10)(initialState);
+        expect(result.elapsedTicks).toBe(10);
+    });
+
+    it("moves every in-play target down by the current fall speed", () => {
+        const s = makeState({
+            elapsedTicks: 0,
+            allCurrentTargetsInPlay: [makeTarget({ y: 0 })],
+        });
+        // tick(0) stamps elapsedTicks to 0 first, then moves targets using
+        // fallSpeedAt(0) === 4 — elapsedTicks and the speed derived from it
+        // must refer to the same (post-stamp) tick, not the state going in.
+        const result = tick(0)(s);
+        expect(result.allCurrentTargetsInPlay[0].y).toBe(4);
+    });
+
+    it("moves every target, but only ever resolves the lowest — even if a later target's value would also match", () => {
+        const lowest = makeTarget({ id: "lowest", value: 0x11, y: 0 });
+        const behind = makeTarget({ id: "behind", value: 0x22, y: 0 });
+        const s = makeState({
+            elapsedTicks: 0,
+            digitBank: digitBankFromHex(0x22), // matches "behind", not "lowest"
+            allCurrentTargetsInPlay: [lowest, behind],
+        });
+        const result = tick(0)(s);
+        // Neither resolved (lowest doesn't match and hasn't hit the line),
+        // but both should still have physically moved down this tick.
+        expect(result.allCurrentTargetsInPlay).toHaveLength(2);
+        expect(result.allCurrentTargetsInPlay[0]).toMatchObject({
+            id: "lowest",
+            y: 4,
+        });
+        expect(result.allCurrentTargetsInPlay[1]).toMatchObject({
+            id: "behind",
+            y: 4,
+        });
+    });
+
+    it("resolves a target that only crosses the check line as a result of this tick's movement", () => {
+        // y=308 is below CHECK_LINE_Y (310) before moving, but
+        // fallSpeedAt(0) === 4 pushes it to 312 — past the line —
+        // within this same tick. Resolution must not require a
+        // separate subsequent tick to notice this.
+        const target = makeTarget({ value: 0x99, y: 308 });
+        const s = makeState({
+            elapsedTicks: 0,
+            digitBank: initialDigitBank, // wrong answer
+            allCurrentTargetsInPlay: [target],
+            healthReserve: 3,
+        });
+        const result = tick(0)(s);
+        expect(result.allCurrentTargetsInPlay).toHaveLength(0);
+        expect(result.healthReserve).toBe(2);
+    });
+
+    it("leaves digitBank untouched when the tick resolves nothing", () => {
+        const bank = digitBankFromHex(0x33);
+        const s = makeState({
+            digitBank: bank,
+            allCurrentTargetsInPlay: [makeTarget({ value: 0x44, y: 0 })],
+        });
+        const result = tick(1)(s);
+        expect(result.digitBank).toEqual(bank);
+    });
+
+    it("accumulates target position correctly across several real successive ticks", () => {
+        let s = makeState({ allCurrentTargetsInPlay: [makeTarget({ y: 0 })] });
+        const numTicks = 5;
+        let expectedY = 0;
+        for (let elapsed = 0; elapsed < numTicks; elapsed++) {
+            s = tick(elapsed)(s);
+            expectedY += fallSpeedAt(elapsed);
+        }
+        expect(s.allCurrentTargetsInPlay[0].y).toBeCloseTo(expectedY);
+    });
+
+    it("simply advances elapsedTicks and does nothing else when no targets are in play", () => {
+        const result = tick(7)(initialState);
+        expect(result.elapsedTicks).toBe(7);
+        expect(result.allCurrentTargetsInPlay).toHaveLength(0);
+        expect(result.digitBank).toEqual(initialDigitBank);
+        expect(result.score).toBe(0);
+        expect(result.healthReserve).toBe(3);
+    });
+
+    it("destroys a target the moment digitBank matches it, before the check line", () => {
+        const s = makeState({
+            digitBank: digitBankFromHex(0x77),
+            allCurrentTargetsInPlay: [makeTarget({ value: 0x77, y: 0 })],
+        });
+        const result = tick(1)(s);
+        expect(result.allCurrentTargetsInPlay).toHaveLength(0);
+        expect(result.score).toBe(1);
+    });
+
+    it("simulates a full miss-out: three misses in a row end the game", () => {
+        const missAtCheckLine = (s: State): State =>
+            tick(s.elapsedTicks + 1)({
+                ...s,
+                allCurrentTargetsInPlay: [
+                    makeTarget({ value: 0x99, y: 320, id: `t-${s.score}` }),
+                ],
+            });
+
+        const afterOne = missAtCheckLine(initialState);
+        expect(afterOne.healthReserve).toBe(2);
+        expect(afterOne.gameEnd).toBe(false);
+
+        const afterTwo = missAtCheckLine(afterOne);
+        expect(afterTwo.healthReserve).toBe(1);
+        expect(afterTwo.gameEnd).toBe(false);
+
+        const afterThree = missAtCheckLine(afterTwo);
+        expect(afterThree.healthReserve).toBe(0);
+        expect(afterThree.gameEnd).toBe(true);
+    });
+
+    it("does nothing at all once the game has ended", () => {
+        const ended = makeState({
+            gameEnd: true,
+            allCurrentTargetsInPlay: [makeTarget({ y: 0 })],
+        });
+        const result = tick(999)(ended);
+        expect(result).toBe(ended);
+    });
+});
+
+describe("restart action", () => {
+    it("returns a fresh initialState with no targets in play", () => {
+        const messyState = makeState({
+            score: 99,
+            healthReserve: 0,
+            gameEnd: true,
+            digitBank: digitBankFromHex(0xff),
+            allCurrentTargetsInPlay: [makeTarget(), makeTarget({ id: "t2" })],
+            elapsedTicks: 500,
+        });
+        expect(restart(messyState)).toEqual(initialState);
+    });
+
+    it("clears all previously spawned targets specifically", () => {
+        const withTargets = makeState({
+            allCurrentTargetsInPlay: [makeTarget(), makeTarget({ id: "t2" })],
+        });
+        expect(restart(withTargets).allCurrentTargetsInPlay).toHaveLength(0);
+    });
+
+    it("works even though the game has already ended (not gated by unlessGameEnded)", () => {
+        const ended = makeState({ gameEnd: true, score: 10 });
+        const result = restart(ended);
+        expect(result.gameEnd).toBe(false);
+        expect(result.score).toBe(0);
+    });
+});
+
+describe("reduceState", () => {
+    it("applies a single action to state, matching direct application", () => {
+        const action = flipDigit(0);
+        expect(reduceState(initialState, action)).toEqual(action(initialState));
+    });
+
+    it("folds a sequence of actions the same way Array.reduce would", () => {
+        const actions = [flipDigit(0), flipDigit(1), spawn(0x10, 0, "t1")];
+        const result = actions.reduce(reduceState, initialState);
+        expect(result.digitBank.bits[0]).toBe(1);
+        expect(result.digitBank.bits[1]).toBe(1);
+        expect(result.allCurrentTargetsInPlay).toHaveLength(1);
+    });
+});

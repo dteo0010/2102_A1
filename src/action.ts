@@ -1,19 +1,24 @@
 /**
- * actions.ts
- * Every export has type `(...) => Action`: a curried function that
- * takes event-specific data and returns a pure State -> State
- * transform. No mutation, no side effects — those live only in
- * view.ts and the subscribe() callback in main.ts.
+ * action.ts
+ * State transition logic. The exported action creators (tick,
+ * flipDigit, spawn, restart) each have type `(...) => Action`: a
+ * curried function taking event-specific data and returning a pure
+ * State -> State transform. Smaller helpers used to build those
+ * (fallSpeedAt, moveTarget, resolveLowestTarget, etc.) are also
+ * exported so each can be unit tested directly and in isolation,
+ * rather than only indirectly through the composed actions.
+ * No mutation, no side effects — those live only in view.ts and
+ * the subscribe() callback in main.ts.
  */
 
 import type { State, Bit, FallingTargetView, Action } from "./types";
 import { initialDigitBank, initialState } from "./types";
 import { matchesTarget, pipe } from "./util";
 
-const FALL_SPEED = 4;
-const CHECK_LINE_Y = 310;
+const BASE_FALL_SPEED = 4;
 const FALL_SPEED_GROWTH_PER_TICK = 0.03;
 const MAX_FALL_SPEED = 14;
+const CHECK_LINE_Y = 310;
 
 /**
  * Fall speed grows linearly with elapsedTicks, capped at
@@ -21,22 +26,25 @@ const MAX_FALL_SPEED = 14;
  * A pure function of elapsedTicks alone — no hidden counters or
  * mutable state — so difficulty is fully derived from State.
  */
-const fallSpeedAt = (elapsedTicks: number): number =>
+export const fallSpeedAt = (elapsedTicks: number): number =>
     Math.min(
-        FALL_SPEED + elapsedTicks * FALL_SPEED_GROWTH_PER_TICK,
+        BASE_FALL_SPEED + elapsedTicks * FALL_SPEED_GROWTH_PER_TICK,
         MAX_FALL_SPEED,
     );
 
-const flipBit = (b: Bit): Bit => (1 - b) as Bit;
+export const flipBit = (b: Bit): Bit => (1 - b) as Bit;
 
-const moveTarget =
+/** Curried on speed so the current difficulty can be partially
+ *  applied once per tick and reused across every target in play. */
+export const moveTarget =
     (speed: number) =>
     (t: FallingTargetView): FallingTargetView => ({
         ...t,
         y: t.y + speed,
     });
 
-const isPastCheckLine = (t: FallingTargetView): boolean => t.y >= CHECK_LINE_Y;
+export const isPastCheckLine = (t: FallingTargetView): boolean =>
+    t.y >= CHECK_LINE_Y;
 
 /**
  * Wraps a State transform so it becomes a no-op once the game has
@@ -44,7 +52,7 @@ const isPastCheckLine = (t: FallingTargetView): boolean => t.y >= CHECK_LINE_Y;
  * the check is written once and reused, rather than repeated in
  * every action body.
  */
-const unlessGameEnded =
+export const unlessGameEnded =
     (transform: (s: State) => State): Action =>
     (s: State): State =>
         s.gameEnd ? s : transform(s);
@@ -56,12 +64,12 @@ const advanceElapsedTicks =
 const moveAllTargets = (s: State): State => ({
     ...s,
     allCurrentTargetsInPlay: s.allCurrentTargetsInPlay.map(
-        moveTarget(s.elapsedTicks),
+        moveTarget(fallSpeedAt(s.elapsedTicks)),
     ),
 });
 
 /** Decrements healthReserve, ending the game once it hits zero */
-const loseHealth = (s: State): State => {
+export const loseHealth = (s: State): State => {
     const healthReserve = s.healthReserve - 1;
     return { ...s, healthReserve, gameEnd: healthReserve <= 0 };
 };
@@ -72,18 +80,23 @@ const loseHealth = (s: State): State => {
  * starts the next target with a clean slate rather than having to
  * manually flip bits back down themselves.
  */
-const scoreMatch = (s: State): State => ({
+export const scoreMatch = (s: State): State => ({
     ...s,
     score: s.score + 1,
     digitBank: initialDigitBank,
 });
 
 /**
- * Resolves the lowest (front-most) target against the check line
- * if it has arrived. Only the lowest target is ever compared —
- * targets behind it are ignored, per spec.
+ * Resolves the lowest (front-most) target. Only the lowest target
+ * is ever compared — targets behind it are ignored, per spec.
+ *
+ * The match check runs every tick, regardless of the target's
+ * position, so a correct digitBank destroys the target as soon as
+ * it's set — not only once the target reaches the check line. A
+ * miss is only registered once the target actually crosses the
+ * check line without having been matched.
  */
-const resolveLowestTarget = (s: State): State => {
+export const resolveLowestTarget = (s: State): State => {
     const [lowest, ...rest] = s.allCurrentTargetsInPlay;
     if (lowest === undefined) return s;
 
@@ -96,7 +109,11 @@ const resolveLowestTarget = (s: State): State => {
         : s;
 };
 
-/** Advances the game by one tick: moves targets, resolves the lowest */
+/**
+ * Advances the game by one tick. Composed from three small steps
+ * via pipe(): stamp the tick count, move every target, then resolve
+ * the lowest one if it's crossed the check line.
+ */
 export const tick = (elapsedTicks: number): Action =>
     unlessGameEnded(
         pipe<State>(
@@ -119,7 +136,7 @@ export const flipDigit = (index: number): Action =>
         }),
     );
 
-/** Adds a new falling target with the given hex value */
+/** Adds a new falling target with the given hex value and x position */
 export const spawn = (value: number, x: number, id: string): Action =>
     unlessGameEnded(
         (s: State): State => ({
