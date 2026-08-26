@@ -15,12 +15,14 @@ import {
     flipDigit,
     spawn,
     restart,
+    togglePause,
     reduceState,
     fallSpeedAt,
     flipBit,
     moveTarget,
     isPastCheckLine,
     unlessGameEnded,
+    unlessPaused,
     loseHealth,
     scoreMatch,
     resolveLowestTarget,
@@ -115,6 +117,12 @@ describe("flipDigit action", () => {
         expect(after.score).toBe(7);
         expect(after.healthReserve).toBe(2);
     });
+
+    it("still works while paused — deliberately not guarded by unlessPaused, so the player can prepare their answer during a pause", () => {
+        const paused = makeState({ isPaused: true });
+        const result = flipDigit(2)(paused);
+        expect(result.digitBank.bits[2]).toBe(1);
+    });
 });
 
 describe("spawn action", () => {
@@ -150,6 +158,12 @@ describe("spawn action", () => {
         const result = spawn(0x00, 0, "t")(ended);
         expect(result).toBe(ended);
     });
+
+    it("does nothing while the game is paused", () => {
+        const paused = makeState({ isPaused: true });
+        const result = spawn(0x00, 0, "t")(paused);
+        expect(result).toBe(paused);
+    });
 });
 
 describe("unlessGameEnded", () => {
@@ -164,6 +178,58 @@ describe("unlessGameEnded", () => {
         const ended = makeState({ gameEnd: true, score: 0 });
         const result = unlessGameEnded(addOne)(ended);
         expect(result).toBe(ended);
+    });
+});
+
+describe("unlessPaused", () => {
+    const addOne = (s: State): State => ({ ...s, score: s.score + 1 });
+
+    it("applies the transform when the game is not paused", () => {
+        const result = unlessPaused(addOne)(makeState({ score: 0 }));
+        expect(result.score).toBe(1);
+    });
+
+    it("is a no-op while the game is paused", () => {
+        const paused = makeState({ isPaused: true, score: 0 });
+        const result = unlessPaused(addOne)(paused);
+        expect(result).toBe(paused);
+    });
+});
+
+describe("togglePause action", () => {
+    it("pauses the game when it is not currently paused", () => {
+        const result = togglePause(makeState({ isPaused: false }));
+        expect(result.isPaused).toBe(true);
+    });
+
+    it("resumes the game when it is currently paused", () => {
+        const result = togglePause(makeState({ isPaused: true }));
+        expect(result.isPaused).toBe(false);
+    });
+
+    it("toggling twice returns isPaused to its original value", () => {
+        const once = togglePause(initialState);
+        const twice = togglePause(once);
+        expect(twice.isPaused).toBe(initialState.isPaused);
+    });
+
+    it("does not affect any other State field", () => {
+        const before = makeState({ score: 5, elapsedTicks: 10 });
+        const after = togglePause(before);
+        expect(after.score).toBe(5);
+        expect(after.elapsedTicks).toBe(10);
+    });
+
+    it("does nothing once the game has ended (pausing a finished game is meaningless)", () => {
+        const ended = makeState({ gameEnd: true, isPaused: false });
+        const result = togglePause(ended);
+        expect(result).toBe(ended);
+    });
+
+    it("still works while the game is already paused — otherwise the game could never be resumed", () => {
+        const paused = makeState({ isPaused: true });
+        const result = togglePause(paused);
+        expect(result.isPaused).toBe(false);
     });
 });
 
@@ -304,21 +370,23 @@ describe("resolveLowestTarget", () => {
 });
 
 describe("tick action (integration of movement + resolution)", () => {
-    it("advances elapsedTicks to the given value", () => {
-        const result = tick(10)(initialState);
-        expect(result.elapsedTicks).toBe(10);
+    it("advances elapsedTicks by exactly one per call", () => {
+        expect(tick(initialState).elapsedTicks).toBe(1);
+        const s = makeState({ elapsedTicks: 10 });
+        expect(tick(s).elapsedTicks).toBe(11);
     });
 
-    it("moves every in-play target down by the current fall speed", () => {
+    it("moves every in-play target down using the speed for the tick just applied", () => {
+        // moveAllTargets runs BEFORE advanceElapsedTicks in tick's pipe,
+        // so movement this call uses fallSpeedAt(elapsedTicks) as it was
+        // going IN — fallSpeedAt(0) === 4 here, then elapsedTicks -> 1.
         const s = makeState({
             elapsedTicks: 0,
             allCurrentTargetsInPlay: [makeTarget({ y: 0 })],
         });
-        // tick(0) stamps elapsedTicks to 0 first, then moves targets using
-        // fallSpeedAt(0) === 4 — elapsedTicks and the speed derived from it
-        // must refer to the same (post-stamp) tick, not the state going in.
-        const result = tick(0)(s);
+        const result = tick(s);
         expect(result.allCurrentTargetsInPlay[0].y).toBe(4);
+        expect(result.elapsedTicks).toBe(1);
     });
 
     it("moves every target, but only ever resolves the lowest — even if a later target's value would also match", () => {
@@ -329,7 +397,7 @@ describe("tick action (integration of movement + resolution)", () => {
             digitBank: digitBankFromHex(0x22), // matches "behind", not "lowest"
             allCurrentTargetsInPlay: [lowest, behind],
         });
-        const result = tick(0)(s);
+        const result = tick(s);
         // Neither resolved (lowest doesn't match and hasn't hit the line),
         // but both should still have physically moved down this tick.
         expect(result.allCurrentTargetsInPlay).toHaveLength(2);
@@ -355,7 +423,7 @@ describe("tick action (integration of movement + resolution)", () => {
             allCurrentTargetsInPlay: [target],
             healthReserve: 3,
         });
-        const result = tick(0)(s);
+        const result = tick(s);
         expect(result.allCurrentTargetsInPlay).toHaveLength(0);
         expect(result.healthReserve).toBe(2);
     });
@@ -366,7 +434,7 @@ describe("tick action (integration of movement + resolution)", () => {
             digitBank: bank,
             allCurrentTargetsInPlay: [makeTarget({ value: 0x44, y: 0 })],
         });
-        const result = tick(1)(s);
+        const result = tick(s);
         expect(result.digitBank).toEqual(bank);
     });
 
@@ -374,16 +442,22 @@ describe("tick action (integration of movement + resolution)", () => {
         let s = makeState({ allCurrentTargetsInPlay: [makeTarget({ y: 0 })] });
         const numTicks = 5;
         let expectedY = 0;
-        for (let elapsed = 0; elapsed < numTicks; elapsed++) {
-            s = tick(elapsed)(s);
-            expectedY += fallSpeedAt(elapsed);
+        for (let i = 0; i < numTicks; i++) {
+            // Movement each call uses elapsedTicks as it stands BEFORE
+            // this call's own increment — the same sequence of speeds
+            // (fallSpeedAt(0), fallSpeedAt(1), ...) as before, just now
+            // driven by tick's own internal counter instead of a
+            // parameter supplied from outside.
+            expectedY += fallSpeedAt(s.elapsedTicks);
+            s = tick(s);
         }
         expect(s.allCurrentTargetsInPlay[0].y).toBeCloseTo(expectedY);
+        expect(s.elapsedTicks).toBe(numTicks);
     });
 
-    it("simply advances elapsedTicks and does nothing else when no targets are in play", () => {
-        const result = tick(7)(initialState);
-        expect(result.elapsedTicks).toBe(7);
+    it("simply advances elapsedTicks by one and does nothing else when no targets are in play", () => {
+        const result = tick(initialState);
+        expect(result.elapsedTicks).toBe(1);
         expect(result.allCurrentTargetsInPlay).toHaveLength(0);
         expect(result.digitBank).toEqual(initialDigitBank);
         expect(result.score).toBe(0);
@@ -395,14 +469,14 @@ describe("tick action (integration of movement + resolution)", () => {
             digitBank: digitBankFromHex(0x77),
             allCurrentTargetsInPlay: [makeTarget({ value: 0x77, y: 0 })],
         });
-        const result = tick(1)(s);
+        const result = tick(s);
         expect(result.allCurrentTargetsInPlay).toHaveLength(0);
         expect(result.score).toBe(1);
     });
 
     it("simulates a full miss-out: three misses in a row end the game", () => {
         const missAtCheckLine = (s: State): State =>
-            tick(s.elapsedTicks + 1)({
+            tick({
                 ...s,
                 allCurrentTargetsInPlay: [
                     makeTarget({ value: 0x99, y: 320, id: `t-${s.score}` }),
@@ -427,8 +501,18 @@ describe("tick action (integration of movement + resolution)", () => {
             gameEnd: true,
             allCurrentTargetsInPlay: [makeTarget({ y: 0 })],
         });
-        const result = tick(999)(ended);
+        const result = tick(ended);
         expect(result).toBe(ended);
+    });
+
+    it("does nothing at all while the game is paused", () => {
+        const paused = makeState({
+            isPaused: true,
+            elapsedTicks: 5,
+            allCurrentTargetsInPlay: [makeTarget({ y: 100 })],
+        });
+        const result = tick(paused);
+        expect(result).toBe(paused);
     });
 });
 

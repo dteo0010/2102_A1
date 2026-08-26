@@ -37,6 +37,7 @@ export type State = Readonly<{
     score: number;
     elapsedTicks: number;
     gameEnd: boolean;
+    isPaused: boolean;
 }>;
 
 /**
@@ -58,4 +59,5 @@ export const initialState: State = {
     score: 0,
     elapsedTicks: 0,
     gameEnd: false,
+    isPaused: false,
 };

@@ -88,6 +88,7 @@ const renderDigitBank = (svg: SVGSVGElement, bank: DigitBank): void => {
 export const render = (): ((s: State) => void) => {
     const svg = document.querySelector("#svgCanvas") as SVGSVGElement;
     const gameOverGroup = document.querySelector("#gameOver") as SVGElement;
+    const pausedGroup = document.querySelector("#paused") as unknown as SVGElement;
     const scoreText = document.querySelector("#scoreText") as HTMLElement;
     const healthText = document.querySelector("#healthText") as HTMLElement;
 
@@ -108,5 +109,6 @@ export const render = (): ((s: State) => void) => {
         scoreText.textContent = `${s.score}`;
         healthText.textContent = `${s.healthReserve}`;
         s.gameEnd ? show(gameOverGroup) : hide(gameOverGroup);
+        s.isPaused && !s.gameEnd ? show(pausedGroup) : hide(pausedGroup);
     };
 };

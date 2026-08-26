@@ -9,7 +9,7 @@ import { Observable, fromEvent, defer, timer, merge } from "rxjs";
 import { map, filter, scan, repeat } from "rxjs/operators";
 import type { Action, State } from "./types";
 import { initialState } from "./types";
-import { tick, flipDigit, spawn, reduceState, restart } from "./action";
+import { tick, flipDigit, spawn, togglePause, reduceState, restart } from "./action";
 
 export const Constants = { TICK_RATE_MS: 500 } as const;
 const SPAWN_DELAY_MIN_MS = 1000;
@@ -33,7 +33,7 @@ export const keyToDigitIndex = (code: string): number | null => {
     };
     return code in keyMap ? keyMap[code] : null;
 };
-
+ 
 /**
  * Reads a digit index off a clicked element via event delegation.
  * Uses closest() rather than a direct attribute read, so a click
@@ -46,7 +46,7 @@ export const digitIndexFromEventTarget = (target: EventTarget | null): number | 
     const raw = el?.getAttribute("data-fb-digit-index") ?? null;
     return raw === null ? null : Number(raw);
 };
-
+ 
 /**
  * Reusable HOF: turns any Observable of "maybe a digit index" into
  * an Observable of flipDigit Actions, filtering out non-matches.
@@ -60,20 +60,27 @@ const toFlipDigitAction$ = (
         filter((i: number | null): i is number => i !== null),
         map((i: number): Action => flipDigit(i)),
 );
-
+ 
 const keyDigitIndex$: Observable<number | null> = fromEvent<KeyboardEvent>(
     document,
     "keydown",
 ).pipe(map((e: KeyboardEvent): number | null => keyToDigitIndex(e.code)));
-
+ 
 const clickDigitIndex$: Observable<number | null> = fromEvent<MouseEvent>(
     document,
     "click",
 ).pipe(map((e: MouseEvent): number | null => digitIndexFromEventTarget(e.target)));
-
+ 
 export const keyFlip$: Observable<Action> = toFlipDigitAction$(keyDigitIndex$);
-export const clickFlip$: Observable<Action> = toFlipDigitAction$(clickDigitIndex$)
-  
+export const clickFlip$: Observable<Action> = toFlipDigitAction$(clickDigitIndex$);
+ 
+/**
+ * Restart can be triggered two ways: pressing "R" works at any
+ * point during play, and clicking the game-over overlay works once
+ * it's visible after a loss. Both simply map to the same restart
+ * Action, merged into the same action$ stream as everything else —
+ * restart isn't special-cased anywhere beyond this.
+ */
 const restartKey$: Observable<Action> = fromEvent<KeyboardEvent>(
     document,
     "keydown",
@@ -82,7 +89,7 @@ const restartKey$: Observable<Action> = fromEvent<KeyboardEvent>(
     map((): Action => restart),
 );
  
-export const restartClick$: Observable<Action> = fromEvent<MouseEvent>(
+const restartClick$: Observable<Action> = fromEvent<MouseEvent>(
     document,
     "click",
 ).pipe(
@@ -95,11 +102,36 @@ export const restartClick$: Observable<Action> = fromEvent<MouseEvent>(
 );
  
 export const restart$: Observable<Action> = merge(restartKey$, restartClick$);
-
-export const tick$: Observable<Action> = timer(0, Constants.TICK_RATE_MS).pipe(
-    map((elapsedTicks: number): Action => tick(elapsedTicks)),
+ 
+/**
+ * Pressing "P" toggles isPaused. A single toggle (rather than
+ * separate pause/resume triggers) means the player doesn't need to
+ * track which state they're in — the same key always does the
+ * right thing next, and togglePause itself decides whether that's
+ * a pause or a resume based on current State.
+ */
+export const togglePause$: Observable<Action> = fromEvent<KeyboardEvent>(
+    document,
+    "keydown",
+).pipe(
+    filter((e: KeyboardEvent): boolean => e.code === "KeyP"),
+    map((): Action => togglePause),
 );
-
+ 
+ 
+/**
+ * Fires every TICK_RATE_MS. Maps every emission to the SAME tick
+ * constant (not a new curried action per emission) — the raw index
+ * timer() produces isn't used for anything anymore, since tick
+ * itself now derives elapsedTicks by incrementing State internally.
+ * This is what makes pausing correct: applying tick has no effect
+ * while paused, so no matter how many times this stream silently
+ * fires underneath a pause, State's elapsedTicks doesn't move.
+ */
+export const tick$: Observable<Action> = timer(0, Constants.TICK_RATE_MS).pipe(
+    map((): Action => tick),
+);
+ 
 export const spawn$: Observable<Action> = defer(() =>
     timer(randomSpawnDelayMs()),
 ).pipe(
@@ -110,9 +142,17 @@ export const spawn$: Observable<Action> = defer(() =>
             spawn(randomHexValue(), randomXValue(), `target-${count}`),
     ),
 );
-
-export const action$: Observable<Action> = merge(tick$, keyFlip$, clickFlip$, spawn$, restartKey$);
-
+ 
+export const action$: Observable<Action> = merge(
+    tick$,
+    keyFlip$,
+    clickFlip$,
+    spawn$,
+    restart$,
+    togglePause$,
+);
+ 
 /** The single source of truth: State over time */
 export const state$ = (): Observable<State> =>
     action$.pipe(scan(reduceState, initialState));
+ 
