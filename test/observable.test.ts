@@ -11,6 +11,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { firstValueFrom } from "rxjs";
 import { take, toArray } from "rxjs/operators";
+import { tick as tickAction } from "../src/action";
 import {
     tick$,
     spawn$,
@@ -20,6 +21,7 @@ import {
     action$,
     state$,
     keyToDigitIndex,
+    randomPowerUp,
     digitIndexFromEventTarget,
     Constants,
 } from "../src/observable";
@@ -67,14 +69,21 @@ describe("tick$", () => {
     beforeEach(() => vi.useFakeTimers());
     afterEach(() => vi.useRealTimers());
  
-    it("emits an Action every TICK_RATE_MS with correctly increasing elapsedTicks", async () => {
+    it("emits the same tick Action on every firing, every TICK_RATE_MS", async () => {
         const result = firstValueFrom(tick$.pipe(take(3), toArray()));
         await vi.advanceTimersByTimeAsync(0); // first emission fires immediately
         await vi.advanceTimersByTimeAsync(Constants.TICK_RATE_MS);
         await vi.advanceTimersByTimeAsync(Constants.TICK_RATE_MS);
         const actions = await result;
-        const elapsedTicks = actions.map(a => a(initialState).elapsedTicks);
-        expect(elapsedTicks).toEqual([0, 1, 2]);
+
+        // tick$ no longer encodes an absolute count per emission — it
+        // always emits the identical tick reference, since tick derives
+        // elapsedTicks from State itself (see action.ts). Repeatedly
+        // applying it, the way scan() does inside state$(), is what
+        // actually accumulates time.
+        expect(actions.every(a => a === tickAction)).toBe(true);
+        const chained = actions.reduce((s, a) => a(s), initialState);
+        expect(chained.elapsedTicks).toBe(3);
     });
 });
  
@@ -187,7 +196,6 @@ describe("spawn$", () => {
         vi.useRealTimers();
         vi.restoreAllMocks();
     });
- 
     it("spawns a target after the computed random delay, using randomised value/x", async () => {
         // Math.random is called 3 times per cycle, in order:
         // (1) the spawn delay itself, (2) the target's hex value,
@@ -198,12 +206,10 @@ describe("spawn$", () => {
             .mockReturnValueOnce(0.5) // delay: 1000 + 0.5*(3000-1000) = 2000ms
             .mockReturnValueOnce(0.2) // value: floor(0.2*256) = 51 (0x33)
             .mockReturnValueOnce(0.9); // x: 0.9*(600-64) = 482.4
- 
         const result = firstValueFrom(spawn$.pipe(take(1)));
         await vi.advanceTimersByTimeAsync(2000);
         const action: Action = await result;
         const state = action(initialState);
- 
         expect(state.allCurrentTargetsInPlay).toHaveLength(1);
         expect(state.allCurrentTargetsInPlay[0]).toMatchObject({
             id: "target-1",
@@ -213,7 +219,7 @@ describe("spawn$", () => {
         expect(state.allCurrentTargetsInPlay[0].x).toBeCloseTo(482.4);
         randomSpy.mockRestore();
     });
- 
+
     it("assigns strictly increasing ids across successive spawns", async () => {
         vi.spyOn(Math, "random").mockReturnValue(0); // fixed: every delay = 1000ms
         const result = firstValueFrom(spawn$.pipe(take(3), toArray()));
@@ -224,12 +230,74 @@ describe("spawn$", () => {
         const ids = actions.map(a => a(initialState).allCurrentTargetsInPlay[0].id);
         expect(ids).toEqual(["target-1", "target-2", "target-3"]);
     });
+
+    it("carries a power-up through end-to-end when randomPowerUp selects one", async () => {
+        // Five sequential Math.random() calls per cycle, in order:
+        // (1) spawn delay, (2) hex value, (3) x position,
+        // (4) power-up gate (< POWERUP_SPAWN_CHANCE means "yes"),
+        // (5) power-up type (< 0.5 -> slowFall, else doubleScore).
+        const randomSpy = vi
+            .spyOn(Math, "random")
+            .mockReturnValueOnce(0) // delay: 1000ms
+            .mockReturnValueOnce(0) // value: 0x00
+            .mockReturnValueOnce(0) // x: 0
+            .mockReturnValueOnce(0.01) // gate: well under the 1/6 chance
+            .mockReturnValueOnce(0.9); // type: >= 0.5 -> doubleScore
+
+        const result = firstValueFrom(spawn$.pipe(take(1)));
+        await vi.advanceTimersByTimeAsync(1000);
+        const action = await result;
+        const state = action(initialState);
+
+        expect(state.allCurrentTargetsInPlay[0].powerUp).toBe("doubleScore");
+        randomSpy.mockRestore();
+    });
+
+    it("carries no power-up when the gate roll misses", async () => {
+        const randomSpy = vi
+            .spyOn(Math, "random")
+            .mockReturnValueOnce(0) // delay
+            .mockReturnValueOnce(0) // value
+            .mockReturnValueOnce(0) // x
+            .mockReturnValueOnce(0.99); // gate: well over the 1/6 chance -> no power-up
+
+        const result = firstValueFrom(spawn$.pipe(take(1)));
+        await vi.advanceTimersByTimeAsync(1000);
+        const action = await result;
+        const state = action(initialState);
+
+        expect(state.allCurrentTargetsInPlay[0].powerUp).toBeNull();
+        randomSpy.mockRestore();
+    });
 });
- 
+
+describe("randomPowerUp (pure helper)", () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    it("returns null when the gate roll is at or above the spawn chance", () => {
+        vi.spyOn(Math, "random").mockReturnValueOnce(0.99);
+        expect(randomPowerUp()).toBeNull();
+    });
+
+    it("returns slowFall when the gate passes and the type roll is under 0.5", () => {
+        vi.spyOn(Math, "random")
+            .mockReturnValueOnce(0.01) // gate: passes
+            .mockReturnValueOnce(0.2); // type: < 0.5
+        expect(randomPowerUp()).toBe("slowFall");
+    });
+
+    it("returns doubleScore when the gate passes and the type roll is 0.5 or above", () => {
+        vi.spyOn(Math, "random")
+            .mockReturnValueOnce(0.01) // gate: passes
+            .mockReturnValueOnce(0.8); // type: >= 0.5
+        expect(randomPowerUp()).toBe("doubleScore");
+    });
+});
+
 describe("action$ (merged stream)", () => {
     beforeEach(() => vi.useFakeTimers());
     afterEach(() => vi.useRealTimers());
- 
+
     it("combines actions from multiple independent sources into one stream", async () => {
         const result = firstValueFrom(action$.pipe(take(2), toArray()));
         // One action from tick$ (fires immediately) and one from a
@@ -241,18 +309,18 @@ describe("action$ (merged stream)", () => {
         );
         const actions = await result;
         const states = actions.map(a => a(initialState));
- 
+
         const sawTick = states.some(s => s.elapsedTicks === 0);
         const sawFlip = states.some(s => s.digitBank.bits[3] === 1);
         expect(sawTick).toBe(true);
         expect(sawFlip).toBe(true);
     });
 });
- 
+
 describe("state$ (full integration)", () => {
     beforeEach(() => vi.useFakeTimers());
     afterEach(() => vi.useRealTimers());
- 
+
     it("accumulates State correctly across a real tick and a real key flip together", async () => {
         const states$ = state$();
         const result = firstValueFrom(states$.pipe(take(2), toArray()));
@@ -263,12 +331,12 @@ describe("state$ (full integration)", () => {
             new KeyboardEvent("keydown", { code: "Digit1" }),
         );
         const states = await result;
- 
+
         // scan() folds every action seen so far into one running
         // State — by the second emission, both the tick and the
         // flip should be reflected together, not just the latest one.
         const last = states[states.length - 1];
-        expect(last.elapsedTicks).toBe(0);
+        expect(last.elapsedTicks).toBe(1);
         expect(last.digitBank.bits[0]).toBe(1);
     });
 });

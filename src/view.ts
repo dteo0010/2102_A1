@@ -4,11 +4,37 @@
  * function of State in, side effects out — no game logic here.
  */
 
-import type { State, DigitBank, FallingTargetView } from "./types";
+import type { State, DigitBank, FallingTargetView, PowerUpType, } from "./types";
+import { isPowerUpActive } from "./action";
+import { digitBankToHex } from "./util";
+
+
 
 const Viewport = { CANVAS_WIDTH: 600, CANVAS_HEIGHT: 400 } as const;
 const Target = { WIDTH: 64, HEIGHT: 36 } as const;
 const DIGIT_COUNT = 8;
+
+const POWERUP_TYPES: ReadonlyArray<PowerUpType> = ["slowFall", "doubleScore"];
+ 
+const POWERUP_LABELS: Readonly<Record<PowerUpType, string>> = {
+    slowFall: "Slow Fall",
+    doubleScore: "2x Score",
+};
+
+ 
+/** Distinct fill colours make power-up targets visually stand out
+ *  from ordinary white ones at a glance, on top of their hex text. */
+const POWERUP_COLORS: Readonly<Record<PowerUpType, string>> = {
+    slowFall: "#90CAF9",
+    doubleScore: "#FFD54F",
+};
+
+const activePowerUpLabels = (s: State): string => {
+    const active = POWERUP_TYPES.filter(type => isPowerUpActive(s, type));
+    return active.length === 0
+        ? "none"
+        : active.map(type => POWERUP_LABELS[type]).join(", ");
+};
 
 const createSvgElement = (
     namespace: string | null,
@@ -34,14 +60,16 @@ const hide = (elem: SVGElement): void => {
 };
 
 const renderTarget = (svg: SVGSVGElement, t: FallingTargetView): void => {
+    const fill = t.powerUp === null ? "white" : POWERUP_COLORS[t.powerUp];
     const rect = createSvgElement(svg.namespaceURI, "rect", {
         "data-fb-target-id": t.id,
+        "data-fb-power-up": t.powerUp ?? "none",
         x: `${t.x}`,
         y: `${t.y}`,
         width: `${Target.WIDTH}`,
         height: `${Target.HEIGHT}`,
         rx: "6",
-        fill: "white",
+        fill,
         stroke: "black",
         "stroke-width": "2",
     });
@@ -91,6 +119,9 @@ export const render = (): ((s: State) => void) => {
     const pausedGroup = document.querySelector("#paused") as unknown as SVGElement;
     const scoreText = document.querySelector("#scoreText") as HTMLElement;
     const healthText = document.querySelector("#healthText") as HTMLElement;
+    const digitBankText = document.querySelector("#digitBankText") as HTMLElement;
+    const powerUpText = document.querySelector("#powerUpText") as HTMLElement;
+
 
     svg.setAttribute(
         "viewBox",
@@ -110,5 +141,7 @@ export const render = (): ((s: State) => void) => {
         healthText.textContent = `${s.healthReserve}`;
         s.gameEnd ? show(gameOverGroup) : hide(gameOverGroup);
         s.isPaused && !s.gameEnd ? show(pausedGroup) : hide(pausedGroup);
+        digitBankText.textContent = digitBankToHex(s.digitBank);
+        powerUpText.textContent = activePowerUpLabels(s);
     };
 };

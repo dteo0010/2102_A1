@@ -7,7 +7,7 @@
 
 import { Observable, fromEvent, defer, timer, merge } from "rxjs";
 import { map, filter, scan, repeat } from "rxjs/operators";
-import type { Action, State } from "./types";
+import type { Action, State, PowerUpType  } from "./types";
 import { initialState } from "./types";
 import { tick, flipDigit, spawn, togglePause, reduceState, restart } from "./action";
 
@@ -16,6 +16,8 @@ const SPAWN_DELAY_MIN_MS = 1000;
 const SPAWN_DELAY_MAX_MS = 3000;
 const Viewport = { CANVAS_WIDTH: 600, CANVAS_HEIGHT: 400 } as const
 const Target = { WIDTH: 64, HEIGHT: 36 } as const;
+
+const POWERUP_SPAWN_CHANCE = 1 / 6;
 
 const randomSpawnDelayMs = (): number =>
     SPAWN_DELAY_MIN_MS +
@@ -32,6 +34,18 @@ export const keyToDigitIndex = (code: string): number | null => {
         Digit5: 4, Digit6: 5, Digit7: 6, Digit8: 7,
     };
     return code in keyMap ? keyMap[code] : null;
+};
+
+/**
+ * Decides whether a newly spawned target carries a power-up, and
+ * which one. Kept alongside the other randomHexValue/randomXValue
+ * helpers deliberately — all randomness in the game lives at this
+ * stream boundary, never inside action.ts, so every Action stays a
+ * pure, referentially-transparent function of State alone.
+ */
+export const randomPowerUp = (): PowerUpType | null => {
+    if (Math.random() >= POWERUP_SPAWN_CHANCE) return null;
+    return Math.random() < 0.5 ? "slowFall" : "doubleScore";
 };
  
 /**
@@ -132,6 +146,7 @@ export const tick$: Observable<Action> = timer(0, Constants.TICK_RATE_MS).pipe(
     map((): Action => tick),
 );
  
+ 
 export const spawn$: Observable<Action> = defer(() =>
     timer(randomSpawnDelayMs()),
 ).pipe(
@@ -139,10 +154,14 @@ export const spawn$: Observable<Action> = defer(() =>
     scan((count: number): number => count + 1, 0),
     map(
         (count: number): Action =>
-            spawn(randomHexValue(), randomXValue(), `target-${count}`),
+            spawn(
+                randomHexValue(),
+                randomXValue(),
+                `target-${count}`,
+                randomPowerUp(),
+            ),
     ),
 );
- 
 export const action$: Observable<Action> = merge(
     tick$,
     keyFlip$,

@@ -7,6 +7,29 @@
 /** A single binary digit */
 export type Bit = 0 | 1;
 
+
+
+/**
+ * The two power-up effects a target can carry. slowFall reduces
+ * fall speed for a limited time; doubleScore doubles the score
+ * gained per match for a limited time. Kept as a closed string
+ * union (not a boolean pair) so a third power-up type can be added
+ * later without touching every call site that pattern-matches on it.
+ */
+export type PowerUpType = "slowFall" | "doubleScore";
+ 
+/**
+ * A power-up currently in effect. expiresAtTick is an elapsedTicks
+ * value, not a real-world timestamp — deliberately, so decay is
+ * driven entirely by State's own tick counter (see decayPowerUps in
+ * action.ts) rather than a wall-clock timer. This means a paused
+ * game correctly freezes power-up durations too, for free, with no
+ * special-case handling needed.
+ */
+export type ActivePowerUp = Readonly<{
+    type: PowerUpType;
+    expiresAtTick: number;
+}>;
 /**
  * The player's current answer, represented as an 8-digit binary
  * number. Stored as an array rather than a bitmask so individual
@@ -27,12 +50,14 @@ export type FallingTargetView = Readonly<{
     x: number;
     y: number;
     spawnTime: number;
+    powerUp: PowerUpType | null;
 }>;
 
 /** Complete game state. Immutable — every update produces a new State. */
 export type State = Readonly<{
     digitBank: DigitBank;
     allCurrentTargetsInPlay: ReadonlyArray<FallingTargetView>;
+    activePowerUps: ReadonlyArray<ActivePowerUp>;
     healthReserve: number;
     score: number;
     elapsedTicks: number;
@@ -55,9 +80,11 @@ export const initialDigitBank: DigitBank = {
 export const initialState: State = {
     digitBank: initialDigitBank,
     allCurrentTargetsInPlay: [],
+    activePowerUps: [],
     healthReserve: 3,
     score: 0,
     elapsedTicks: 0,
     gameEnd: false,
     isPaused: false,
 };
+

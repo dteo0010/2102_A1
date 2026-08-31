@@ -8,7 +8,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import type { State, DigitBank, FallingTargetView } from "../src/types";
+import type { State, DigitBank, FallingTargetView, PowerUpType } from "../src/types";
 import { initialState, initialDigitBank } from "../src/types";
 import {
     tick,
@@ -26,6 +26,10 @@ import {
     loseHealth,
     scoreMatch,
     resolveLowestTarget,
+    isPowerUpActive,
+    activatePowerUp,
+    decayPowerUps,
+    applySlowFallMultiplier,
 } from "../src/action";
 import { digitBankToHex, matchesTarget } from "../src/util";
 
@@ -35,8 +39,6 @@ const digitBankFromHex = (hex: number): DigitBank => ({
         ((hex >> (7 - i)) & 1) as 0 | 1,
     ),
 });
-
-/** Builds a target with sensible defaults, overridable per test */
 const makeTarget = (
     overrides: Partial<FallingTargetView> = {},
 ): FallingTargetView => ({
@@ -45,9 +47,9 @@ const makeTarget = (
     x: 100,
     y: 0,
     spawnTime: 0,
+    powerUp: null,
     ...overrides,
 });
-
 /** Builds a State with sensible defaults, overridable per test */
 const makeState = (overrides: Partial<State> = {}): State => ({
     ...initialState,
@@ -556,5 +558,192 @@ describe("reduceState", () => {
         expect(result.digitBank.bits[0]).toBe(1);
         expect(result.digitBank.bits[1]).toBe(1);
         expect(result.allCurrentTargetsInPlay).toHaveLength(1);
+    });
+});
+
+
+    it("grants the target's power-up in addition to scoring, on a match", () => {
+        const target = makeTarget({
+            value: 0x4b,
+            y: 5,
+            powerUp: "slowFall",
+        });
+        const s = makeState({
+            digitBank: digitBankFromHex(0x4b),
+            allCurrentTargetsInPlay: [target],
+            elapsedTicks: 0,
+        });
+        const result = resolveLowestTarget(s);
+        expect(result.score).toBe(1);
+        expect(result.activePowerUps).toHaveLength(1);
+        expect(result.activePowerUps[0].type).toBe("slowFall");
+    });
+ 
+    it("grants no power-up when matching an ordinary target", () => {
+        const target = makeTarget({ value: 0x4b, y: 5, powerUp: null });
+        const s = makeState({
+            digitBank: digitBankFromHex(0x4b),
+            allCurrentTargetsInPlay: [target],
+        });
+        const result = resolveLowestTarget(s);
+        expect(result.activePowerUps).toHaveLength(0);
+    });
+ 
+    it("does not grant a power-up on a miss, even if the missed target carried one", () => {
+        const target = makeTarget({
+            value: 0x4b,
+            y: 320,
+            powerUp: "doubleScore",
+        });
+        const s = makeState({
+            digitBank: initialDigitBank, // wrong answer
+            allCurrentTargetsInPlay: [target],
+        });
+        const result = resolveLowestTarget(s);
+        expect(result.activePowerUps).toHaveLength(0);
+    });
+
+ 
+describe("power-up system", () => {
+    describe("isPowerUpActive", () => {
+        it("is true for a power-up whose expiry is still in the future", () => {
+            const s = makeState({
+                elapsedTicks: 5,
+                activePowerUps: [{ type: "slowFall", expiresAtTick: 10 }],
+            });
+            expect(isPowerUpActive(s, "slowFall")).toBe(true);
+        });
+ 
+        it("is false once elapsedTicks has reached the expiry tick", () => {
+            const s = makeState({
+                elapsedTicks: 10,
+                activePowerUps: [{ type: "slowFall", expiresAtTick: 10 }],
+            });
+            expect(isPowerUpActive(s, "slowFall")).toBe(false);
+        });
+ 
+        it("is false for a power-up type that isn't active, even if another type is", () => {
+            const s = makeState({
+                elapsedTicks: 0,
+                activePowerUps: [{ type: "slowFall", expiresAtTick: 10 }],
+            });
+            expect(isPowerUpActive(s, "doubleScore")).toBe(false);
+        });
+ 
+        it("is false when activePowerUps is empty", () => {
+            expect(isPowerUpActive(initialState, "slowFall")).toBe(false);
+        });
+    });
+ 
+    describe("activatePowerUp", () => {
+        it("appends a new entry expiring POWERUP_DURATION_TICKS from now", () => {
+            const s = makeState({ elapsedTicks: 7, activePowerUps: [] });
+            const result = activatePowerUp(s, "doubleScore");
+            expect(result.activePowerUps).toHaveLength(1);
+            expect(result.activePowerUps[0]).toEqual({
+                type: "doubleScore",
+                expiresAtTick: 17, // 7 + 10
+            });
+        });
+ 
+        it("does not disturb any already-active power-ups", () => {
+            const existing = { type: "slowFall" as const, expiresAtTick: 20 };
+            const s = makeState({ elapsedTicks: 0, activePowerUps: [existing] });
+            const result = activatePowerUp(s, "doubleScore");
+            expect(result.activePowerUps).toContainEqual(existing);
+            expect(result.activePowerUps).toHaveLength(2);
+        });
+    });
+ 
+    describe("decayPowerUps", () => {
+        it("removes a power-up once its expiry tick has passed", () => {
+            const s = makeState({
+                elapsedTicks: 15,
+                activePowerUps: [{ type: "slowFall", expiresAtTick: 10 }],
+            });
+            expect(decayPowerUps(s).activePowerUps).toHaveLength(0);
+        });
+ 
+        it("keeps a power-up that hasn't expired yet", () => {
+            const s = makeState({
+                elapsedTicks: 5,
+                activePowerUps: [{ type: "slowFall", expiresAtTick: 10 }],
+            });
+            expect(decayPowerUps(s).activePowerUps).toHaveLength(1);
+        });
+ 
+        it("independently decays each power-up in a mixed list", () => {
+            const s = makeState({
+                elapsedTicks: 10,
+                activePowerUps: [
+                    { type: "slowFall", expiresAtTick: 5 }, // expired
+                    { type: "doubleScore", expiresAtTick: 20 }, // still active
+                ],
+            });
+            const result = decayPowerUps(s);
+            expect(result.activePowerUps).toHaveLength(1);
+            expect(result.activePowerUps[0].type).toBe("doubleScore");
+        });
+    });
+ 
+    describe("applySlowFallMultiplier", () => {
+        it("halves the base speed when active", () => {
+            expect(applySlowFallMultiplier(10, true)).toBe(5);
+        });
+ 
+        it("leaves the base speed unchanged when inactive", () => {
+            expect(applySlowFallMultiplier(10, false)).toBe(10);
+        });
+    });
+ 
+    describe("tick integration: slowFall actually slows movement", () => {
+        it("moves a target at half speed while slowFall is active", () => {
+            const s = makeState({
+                elapsedTicks: 0, // fallSpeedAt(0) === 4, halved -> 2
+                allCurrentTargetsInPlay: [makeTarget({ y: 0 })],
+                activePowerUps: [{ type: "slowFall", expiresAtTick: 10 }],
+            });
+            const result = tick(s);
+            expect(result.allCurrentTargetsInPlay[0].y).toBe(2);
+        });
+ 
+        it("returns to full speed once slowFall has decayed", () => {
+            const s = makeState({
+                elapsedTicks: 10, // at/past expiry
+                allCurrentTargetsInPlay: [makeTarget({ y: 0 })],
+                activePowerUps: [{ type: "slowFall", expiresAtTick: 10 }],
+            });
+            const result = tick(s);
+            expect(result.allCurrentTargetsInPlay[0].y).toBe(
+                fallSpeedAt(10),
+            );
+        });
+    });
+ 
+    describe("tick integration: power-ups decay automatically over time", () => {
+        it("a power-up disappears from activePowerUps once its tick expires", () => {
+            let s = makeState({
+                elapsedTicks: 8,
+                activePowerUps: [{ type: "doubleScore", expiresAtTick: 10 }],
+            });
+            s = tick(s); // elapsedTicks -> 9, still active
+            expect(s.activePowerUps).toHaveLength(1);
+            s = tick(s); // elapsedTicks -> 10, now expired
+            expect(s.activePowerUps).toHaveLength(0);
+        });
+    });
+ 
+    describe("tick integration: power-up durations freeze while paused", () => {
+        it("a paused tick does not advance a power-up toward expiry", () => {
+            const s = makeState({
+                isPaused: true,
+                elapsedTicks: 9,
+                activePowerUps: [{ type: "slowFall", expiresAtTick: 10 }],
+            });
+            const result = tick(s);
+            // tick is a full no-op while paused (see unlessPaused), so
+            // nothing about elapsedTicks or activePowerUps should move.
+            expect(result).toBe(s);
+        });
     });
 });
