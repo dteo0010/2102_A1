@@ -9,7 +9,7 @@ import { Observable, fromEvent, defer, timer, merge } from "rxjs";
 import { map, filter, scan, repeat } from "rxjs/operators";
 import type { Action, State, PowerUpType  } from "./types";
 import { initialState } from "./types";
-import { tick, flipDigit, spawn, togglePause, reduceState, restart } from "./action";
+import { tick, flipDigit, spawn, togglePause, reduceState, setBase, restart } from "./action";
 
 export const Constants = { TICK_RATE_MS: 500 } as const;
 const SPAWN_DELAY_MIN_MS = 1000;
@@ -132,7 +132,30 @@ export const togglePause$: Observable<Action> = fromEvent<KeyboardEvent>(
     map((): Action => togglePause),
 );
  
+
+/**
+ * Reads the new base off a slider's "input" event via event
+ * delegation, the same way digitIndexFromEventTarget reads a digit
+ * index off a click. Delegating to document (rather than querying
+ * and subscribing to the #baseSlider element directly at module
+ * load time) means this doesn't depend on that element existing
+ * yet — important since this module is also imported directly by
+ * tests, where no #baseSlider element exists in the DOM at all.
+ */
+export const baseFromEventTarget = (target: EventTarget | null): number | null =>
+    target instanceof HTMLInputElement && target.id === "baseSlider"
+        ? Number(target.value)
+        : null;
  
+export const baseSlider$: Observable<Action> = fromEvent<Event>(
+    document,
+    "input",
+).pipe(
+    map((e: Event): number | null => baseFromEventTarget(e.target)),
+    filter((base: number | null): base is number => base !== null),
+    map((base: number): Action => setBase(base)),
+); 
+
 /**
  * Fires every TICK_RATE_MS. Maps every emission to the SAME tick
  * constant (not a new curried action per emission) — the raw index
@@ -169,6 +192,7 @@ export const action$: Observable<Action> = merge(
     spawn$,
     restart$,
     togglePause$,
+    baseSlider$,
 );
  
 /** The single source of truth: State over time */

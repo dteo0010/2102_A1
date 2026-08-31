@@ -6,7 +6,7 @@
 
 import type { State, DigitBank, FallingTargetView, PowerUpType, } from "./types";
 import { isPowerUpActive } from "./action";
-import { digitBankToHex } from "./util";
+import { digitBankToBase, numberToBase } from "./util";
 
 
 
@@ -59,7 +59,7 @@ const hide = (elem: SVGElement): void => {
     elem.setAttribute("visibility", "hidden");
 };
 
-const renderTarget = (svg: SVGSVGElement, t: FallingTargetView): void => {
+const renderTarget = (svg: SVGSVGElement, t: FallingTargetView, base: number,): void => {
     const fill = t.powerUp === null ? "white" : POWERUP_COLORS[t.powerUp];
     const rect = createSvgElement(svg.namespaceURI, "rect", {
         "data-fb-target-id": t.id,
@@ -81,7 +81,7 @@ const renderTarget = (svg: SVGSVGElement, t: FallingTargetView): void => {
         "font-family": "monospace",
         fill: "black",
     });
-    text.textContent = t.value.toString(16).toUpperCase().padStart(2, "0");
+    text.textContent = numberToBase(t.value, base);
     svg.appendChild(rect);
     svg.appendChild(text);
 };
@@ -121,7 +121,8 @@ export const render = (): ((s: State) => void) => {
     const healthText = document.querySelector("#healthText") as HTMLElement;
     const digitBankText = document.querySelector("#digitBankText") as HTMLElement;
     const powerUpText = document.querySelector("#powerUpText") as HTMLElement;
-
+    const baseValueText = document.querySelector("#baseValueText") as HTMLElement;
+    const baseSlider = document.querySelector("#baseSlider") as HTMLInputElement;
 
     svg.setAttribute(
         "viewBox",
@@ -130,7 +131,7 @@ export const render = (): ((s: State) => void) => {
 
     return (s: State): void => {
         svg.querySelectorAll("[data-fb-target-id]").forEach(el => el.remove());
-        s.allCurrentTargetsInPlay.forEach(t => renderTarget(svg, t));
+        s.allCurrentTargetsInPlay.forEach(t => renderTarget(svg, t, s.numberBase));
 
         svg.querySelectorAll("[data-fb-digit-index]").forEach(el =>
             el.remove(),
@@ -141,7 +142,17 @@ export const render = (): ((s: State) => void) => {
         healthText.textContent = `${s.healthReserve}`;
         s.gameEnd ? show(gameOverGroup) : hide(gameOverGroup);
         s.isPaused && !s.gameEnd ? show(pausedGroup) : hide(pausedGroup);
-        digitBankText.textContent = digitBankToHex(s.digitBank);
+        digitBankText.textContent = digitBankToBase(s.digitBank, s.numberBase);
         powerUpText.textContent = activePowerUpLabels(s);
+        baseValueText.textContent = `${s.numberBase}`;
+        // Keep the physical slider's displayed position in sync with
+        // State — necessary for cases like restart, where numberBase
+        // resets to 16 in State but the slider element itself would
+        // otherwise still show wherever the player last dragged it.
+        if (Number(baseSlider.value) !== s.numberBase) {
+            baseSlider.value = `${s.numberBase}`;
+        }
+        s.gameEnd ? show(gameOverGroup) : hide(gameOverGroup);
+        s.isPaused && !s.gameEnd ? show(pausedGroup) : hide(pausedGroup);
     };
 };

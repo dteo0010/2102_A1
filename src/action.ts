@@ -280,6 +280,30 @@ export const togglePause: Action = unlessGameEnded(
     (s: State): State => ({ ...s, isPaused: !s.isPaused }),
 );
  
+
+const MIN_BASE = 2;
+const MAX_BASE = 16;
+ 
+/** Clamps a candidate base into [MIN_BASE, MAX_BASE] — guards
+ *  against a stray or out-of-range slider value producing a
+ *  nonsensical base (e.g. base 0 or 1, which toString() rejects). */
+export const clampBase = (base: number): number =>
+    Math.min(MAX_BASE, Math.max(MIN_BASE, base));
+ 
+/**
+ * Changes the base numbers are displayed in (e.g. hex, octal,
+ * binary). Deliberately NOT wrapped by unlessPaused — a player may
+ * want to explore different bases while paused to plan their next
+ * move, and doing so has no effect on gameplay: matchesTarget (see
+ * util.ts) compares the underlying binary value directly, so the
+ * currently selected display base never changes whether a match is
+ * correct. Still gated by unlessGameEnded, since changing display
+ * preferences on a finished game serves no purpose.
+ */
+export const setBase = (base: number): Action =>
+    unlessGameEnded((s: State): State => ({ ...s, numberBase: clampBase(base) }));
+ 
+
 /**
  * Resets the game entirely: all falling targets, score, digitBank
  * progress, and healthReserve are discarded in favour of a brand
