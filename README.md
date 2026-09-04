@@ -1,5 +1,8 @@
 # Assignment 1
 
+## Github
+https://github.com/dteo0010/2102_A1
+
 ## Usage
 
 Setup (requires node.js):

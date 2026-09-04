@@ -369,6 +369,48 @@ describe("resolveLowestTarget", () => {
         expect(result.healthReserve).toBe(0);
         expect(result.gameEnd).toBe(true);
     });
+
+      it("grants the target's power-up in addition to scoring, on a match", () => {
+        const target = makeTarget({
+            value: 0x4b,
+            y: 5,
+            powerUp: "slowFall",
+        });
+        const s = makeState({
+            digitBank: digitBankFromHex(0x4b),
+            allCurrentTargetsInPlay: [target],
+            elapsedTicks: 0,
+        });
+        const result = resolveLowestTarget(s);
+        expect(result.score).toBe(1);
+        expect(result.activePowerUps).toHaveLength(1);
+        expect(result.activePowerUps[0].type).toBe("slowFall");
+    });
+ 
+    it("grants no power-up when matching an ordinary target", () => {
+        const target = makeTarget({ value: 0x4b, y: 5, powerUp: null });
+        const s = makeState({
+            digitBank: digitBankFromHex(0x4b),
+            allCurrentTargetsInPlay: [target],
+        });
+        const result = resolveLowestTarget(s);
+        expect(result.activePowerUps).toHaveLength(0);
+    });
+ 
+    it("does not grant a power-up on a miss, even if the missed target carried one", () => {
+        const target = makeTarget({
+            value: 0x4b,
+            y: 320,
+            powerUp: "doubleScore",
+        });
+        const s = makeState({
+            digitBank: initialDigitBank, // wrong answer
+            allCurrentTargetsInPlay: [target],
+        });
+        const result = resolveLowestTarget(s);
+        expect(result.activePowerUps).toHaveLength(0);
+    });
+
 });
 
 describe("tick action (integration of movement + resolution)", () => {
@@ -560,49 +602,6 @@ describe("reduceState", () => {
         expect(result.allCurrentTargetsInPlay).toHaveLength(1);
     });
 });
-
-
-    it("grants the target's power-up in addition to scoring, on a match", () => {
-        const target = makeTarget({
-            value: 0x4b,
-            y: 5,
-            powerUp: "slowFall",
-        });
-        const s = makeState({
-            digitBank: digitBankFromHex(0x4b),
-            allCurrentTargetsInPlay: [target],
-            elapsedTicks: 0,
-        });
-        const result = resolveLowestTarget(s);
-        expect(result.score).toBe(1);
-        expect(result.activePowerUps).toHaveLength(1);
-        expect(result.activePowerUps[0].type).toBe("slowFall");
-    });
- 
-    it("grants no power-up when matching an ordinary target", () => {
-        const target = makeTarget({ value: 0x4b, y: 5, powerUp: null });
-        const s = makeState({
-            digitBank: digitBankFromHex(0x4b),
-            allCurrentTargetsInPlay: [target],
-        });
-        const result = resolveLowestTarget(s);
-        expect(result.activePowerUps).toHaveLength(0);
-    });
- 
-    it("does not grant a power-up on a miss, even if the missed target carried one", () => {
-        const target = makeTarget({
-            value: 0x4b,
-            y: 320,
-            powerUp: "doubleScore",
-        });
-        const s = makeState({
-            digitBank: initialDigitBank, // wrong answer
-            allCurrentTargetsInPlay: [target],
-        });
-        const result = resolveLowestTarget(s);
-        expect(result.activePowerUps).toHaveLength(0);
-    });
-
  
 describe("power-up system", () => {
     describe("isPowerUpActive", () => {
