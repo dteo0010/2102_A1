@@ -1,6 +1,6 @@
 /**
  * Entry point: wires the State stream to the render function.
- * No game logic lives here — see observable.ts and actions.ts.
+ * For game logic, see observable.ts and actions.ts.
  */
 
 import "./style.css";

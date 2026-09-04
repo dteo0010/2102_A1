@@ -7,8 +7,6 @@
 /** A single binary digit */
 export type Bit = 0 | 1;
 
-
-
 /**
  * The two power-up effects a target can carry. slowFall reduces
  * fall speed for a limited time; doubleScore doubles the score
@@ -30,6 +28,7 @@ export type ActivePowerUp = Readonly<{
     type: PowerUpType;
     expiresAtTick: number;
 }>;
+
 /**
  * The player's current answer, represented as an 8-digit binary
  * number. Stored as an array rather than a bitmask so individual

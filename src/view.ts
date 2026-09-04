@@ -8,8 +8,6 @@ import type { State, DigitBank, FallingTargetView, PowerUpType, } from "./types"
 import { isPowerUpActive } from "./action";
 import { digitBankToBase, numberToBase } from "./util";
 
-
-
 const Viewport = { CANVAS_WIDTH: 600, CANVAS_HEIGHT: 400 } as const;
 const Target = { WIDTH: 64, HEIGHT: 36 } as const;
 const DIGIT_COUNT = 8;
@@ -21,7 +19,6 @@ const POWERUP_LABELS: Readonly<Record<PowerUpType, string>> = {
     doubleScore: "2x Score",
 };
 
- 
 /** Distinct fill colours make power-up targets visually stand out
  *  from ordinary white ones at a glance, on top of their hex text. */
 const POWERUP_COLORS: Readonly<Record<PowerUpType, string>> = {

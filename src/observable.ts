@@ -132,7 +132,6 @@ export const togglePause$: Observable<Action> = fromEvent<KeyboardEvent>(
     map((): Action => togglePause),
 );
  
-
 /**
  * Reads the new base off a slider's "input" event via event
  * delegation, the same way digitIndexFromEventTarget reads a digit
@@ -168,7 +167,6 @@ export const baseSlider$: Observable<Action> = fromEvent<Event>(
 export const tick$: Observable<Action> = timer(0, Constants.TICK_RATE_MS).pipe(
     map((): Action => tick),
 );
- 
  
 export const spawn$: Observable<Action> = defer(() =>
     timer(randomSpawnDelayMs()),
